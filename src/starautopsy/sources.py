@@ -48,6 +48,8 @@ class StarData:
     sample: list[tuple[str, dt.datetime]] = field(repr=False, default_factory=list)
     period: str = ""
     notes: list[str] = field(default_factory=list)
+    repo_last: str | None = None  # newest star event for this repository in the archive, UTC
+    archive_daily: dict[str, int] | None = None  # 'YYYY-MM-DD' -> star events across the whole archive
 
 
 def _utc(text: str) -> dt.datetime:
@@ -66,6 +68,17 @@ Q_AS_OF = (
     "WHERE event_type = 'WatchEvent' AND created_at > now() - INTERVAL 120 DAY"
 )
 Q_DAILY = f"SELECT toString(toDate(t)) AS d, count() FROM ({_FIRST_STARS}) GROUP BY d ORDER BY d"
+Q_REPO_LAST = (
+    "SELECT toString(max(created_at)) FROM github_events "
+    "WHERE event_type = 'WatchEvent' AND repo_name = {repo:String}"
+)
+# All star events in the archive per day: how much the archive collected that day.
+Q_ARCHIVE_DAILY = (
+    "SELECT toString(toDate(created_at)) AS d, count() FROM github_events "
+    "WHERE event_type = 'WatchEvent' AND created_at >= {start:Date} AND created_at < {end:Date} + 1 "
+    "GROUP BY d ORDER BY d"
+)
+ARCHIVE_DAILY_MISSING = "Archive-wide daily volume was unavailable, so the burst check used raw daily counts."
 # Stratified by month, proportional allocation, deterministic order by hash.
 Q_SAMPLE = (
     "SELECT actor_login, toString(t) FROM ("
@@ -100,17 +113,29 @@ def _clickhouse(session, target: str, sql: str, **params) -> list[list[str]]:
     return [ln.split("\t") for ln in body.splitlines() if ln]
 
 
+def _one_time(rows) -> str | None:
+    """A single toString(max(...)) cell; ClickHouse answers 1970-01-01 for an empty set."""
+    return rows[0][0] if rows and rows[0][0] and not rows[0][0].startswith("1970") else None
+
+
 def fetch_clickhouse(repo: str, sample_size: int, session) -> StarData:
-    rows = _clickhouse(session, repo, Q_AS_OF)
-    as_of = rows[0][0] if rows and rows[0][0] and not rows[0][0].startswith("1970") else None
+    as_of = _one_time(_clickhouse(session, repo, Q_AS_OF))
     daily = {d: int(c) for d, c in _clickhouse(session, repo, Q_DAILY, repo=repo)}
     total = sum(daily.values())
+    repo_last = _one_time(_clickhouse(session, repo, Q_REPO_LAST, repo=repo)) if total else None
     sample: list[tuple[str, dt.datetime]] = []
     if total and sample_size > 0:
         for login, t in _clickhouse(session, repo, Q_SAMPLE, repo=repo, n=sample_size, total=total):
             sample.append((login, _utc(t)))
     period = f"{min(daily)} to {max(daily)}" if daily else ""
-    return StarData("clickhouse", as_of, total, daily, sample, period)
+    notes, archive_daily = [], None
+    if daily:
+        try:
+            rows = _clickhouse(session, repo, Q_ARCHIVE_DAILY, start=min(daily), end=max(daily))
+            archive_daily = {d: int(c) for d, c in rows}
+        except SourceError:
+            notes.append(ARCHIVE_DAILY_MISSING)
+    return StarData("clickhouse", as_of, total, daily, sample, period, notes, repo_last, archive_daily)
 
 
 # ---------------------------------------------------------------- GH Archive raw files
@@ -183,7 +208,8 @@ def fetch_gharchive(repo, since, until, cache_dir: Path, session, max_hours=DEFA
     raw_dir = Path(cache_dir) / "gharchive"
     first: dict[str, dt.datetime] = {}
     missing = 0
-    newest = None
+    newest = repo_last = None
+    archive_daily: Counter = Counter()
     target = repo.lower()
     for h in hours:
         name = f"{h:%Y-%m-%d}-{h.hour}.json.gz"
@@ -201,8 +227,10 @@ def fetch_gharchive(repo, since, until, cache_dir: Path, session, max_hours=DEFA
                         continue
                     t = _utc(ev["created_at"])
                     newest = t if newest is None or t > newest else newest
+                    archive_daily[f"{t:%Y-%m-%d}"] += 1
                     if (ev.get("repo") or {}).get("name", "").lower() != target:
                         continue
+                    repo_last = t if repo_last is None or t > repo_last else repo_last
                     login = (ev.get("actor") or {}).get("login")
                     if login and (login not in first or t < first[login]):
                         first[login] = t
@@ -214,5 +242,7 @@ def fetch_gharchive(repo, since, until, cache_dir: Path, session, max_hours=DEFA
         notes.append(f"{missing} of {len(hours)} hourly files were not available from GH Archive.")
     period = f"{hours[0]:%Y-%m-%d %H}:00 to {hours[-1]:%Y-%m-%d %H}:59 UTC"
     as_of = f"{newest:%Y-%m-%d %H:%M:%S}" if newest else None
+    last = f"{repo_last:%Y-%m-%d %H:%M:%S}" if repo_last else None
     return StarData("gharchive", as_of, len(first), dict(sorted(daily.items())),
-                    stratified_sample(first, sample_size), period, notes)
+                    stratified_sample(first, sample_size), period, notes, last,
+                    dict(sorted(archive_daily.items())) or None)

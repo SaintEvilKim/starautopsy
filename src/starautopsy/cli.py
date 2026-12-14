@@ -74,7 +74,8 @@ def main(argv=None, session=None) -> int:
         repo=name, source=stars.source, as_of=stars.as_of, archive_total=stars.total,
         current_stars=int(repo.get("stargazers_count") or 0), sample_drawn=sample_drawn,
         sample_used=len(profiles), period=stars.period, daily=stars.daily,
-        signals=compute(stars.daily, profiles, repo), notes=notes + stars.notes + more,
+        signals=compute(stars.daily, profiles, repo, stars.archive_daily), notes=notes + stars.notes + more,
+        repo_last=stars.repo_last,
     )
     paths = write_outputs(result, Path(a.out))
     print(render_text(result))

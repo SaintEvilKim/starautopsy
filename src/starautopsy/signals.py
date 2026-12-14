@@ -51,24 +51,38 @@ def _parse(ts) -> dt.datetime:
     return dt.datetime.fromisoformat(ts.replace("Z", "+00:00"))
 
 
-def burst(daily: dict[str, int]) -> Signal:
+def burst(daily: dict[str, int], archive_daily: dict[str, int] | None = None) -> Signal:
+    """Burst days compared with the previous 28 days.
+
+    With archive_daily (all star events in the archive per day), the baseline is this
+    repository's share of the archive, scaled to that day's archive volume. A day on which
+    the archive simply collected more (or fewer) events overall then moves the baseline too.
+    """
     title = "Sudden star bursts"
     total = sum(daily.values())
     if total < BURST_MIN_DAY:
         return Signal("burst", title, None, "not computed", f"only {total} star events in range")
     first = dt.date.fromisoformat(min(daily))
     days = (dt.date.fromisoformat(max(daily)) - first).days + 1
-    counts = [daily.get((first + dt.timedelta(days=i)).isoformat(), 0) for i in range(days)]
+    dates = [(first + dt.timedelta(days=i)).isoformat() for i in range(days)]
+    counts = [daily.get(d, 0) for d in dates]
+    arch = [archive_daily.get(d, 0) for d in dates] if archive_daily else None
     spikes = []
     for i, c in enumerate(counts):
-        base = median(counts[max(0, i - 28):i]) if i else 0
+        if arch:
+            shares = [counts[j] / arch[j] for j in range(max(0, i - 28), i) if arch[j]]
+            base = median(shares) * arch[i] if shares else 0
+        else:
+            base = median(counts[max(0, i - 28):i]) if i else 0
         if c >= BURST_MIN_DAY and c >= BURST_FACTOR * max(1, base):
             spikes.append(i)
     share = sum(counts[i] for i in spikes) / total
     value = f"{len(spikes)} burst days holding {share:.0%} of {total} stars"
-    detail = ", ".join((first + dt.timedelta(days=i)).isoformat() for i in spikes[:5])
+    detail = ", ".join(dates[i] for i in spikes[:5])
     if len(spikes) > 5:
         detail += ", ..."
+    scale = "scaled to archive-wide daily volume" if arch else "raw daily counts, archive volume unavailable"
+    detail = f"{scale}; {detail}" if detail else scale
     return Signal("burst", title, share >= BURST_SHARE, value, detail)
 
 
@@ -119,5 +133,5 @@ def engagement(repo: dict) -> Signal:
     return Signal("engage", title, ratio < ENGAGE_RATIO, f"{ratio:.3f} forks+issues per star", detail)
 
 
-def compute(daily: dict[str, int], profiles: list[dict], repo: dict) -> list[Signal]:
-    return [burst(daily), account_age(profiles), empty_accounts(profiles), creation_clusters(profiles), engagement(repo)]
+def compute(daily: dict[str, int], profiles: list[dict], repo: dict, archive_daily: dict[str, int] | None = None) -> list[Signal]:
+    return [burst(daily, archive_daily), account_age(profiles), empty_accounts(profiles), creation_clusters(profiles), engagement(repo)]

@@ -30,9 +30,9 @@ def all_text(*folders):
 
 
 def test_parse_repo_forms():
-    assert parse_repo("cli/cli") == "cli/cli"
-    assert parse_repo("https://github.com/cli/cli/") == "cli/cli"
-    assert parse_repo("https://github.com/psf/requests.git") == "psf/requests"
+    assert parse_repo("example/demo-repo") == "example/demo-repo"
+    assert parse_repo("https://github.com/example/demo-repo/") == "example/demo-repo"
+    assert parse_repo("https://github.com/octo-fixture/widget.git") == "octo-fixture/widget"
     with pytest.raises(Exception):
         parse_repo("not a repo")
 
@@ -132,6 +132,42 @@ def test_cache_reused_without_new_calls(tmp_path, capsys, fake_token):
     assert code == 0 and second.user_calls == 0
 
 
+GITHUB_LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}")
+
+
+def test_demo_fixture_has_no_real_login_shapes(tmp_path, capsys, fake_token):
+    import json
+    demo = FIX / "demo"
+    users = json.loads((demo / "users.json").read_text(encoding="utf-8"))
+    sampled = [ln.split("\t")[0] for ln in (demo / "ch_sample.tsv").read_text(encoding="utf-8").splitlines()]
+    logins = list(users) + [u["login"] for u in users.values()] + sampled
+    assert len(sampled) == 120
+    # every login is impossible on GitHub (underscore), so it cannot be a real account
+    assert [x for x in logins if GITHUB_LOGIN.fullmatch(x)] == []
+    assert GITHUB_LOGIN.fullmatch("octo-fixture")  # the pattern itself accepts a normal login
+    out, cache = tmp_path / "out", tmp_path / "cache"
+    code = main(["example/demo-repo", "--sample", "120", "--out", str(out), "--cache-dir", str(cache)],
+                session=FakeSession(fix=demo))
+    captured = capsys.readouterr()
+    assert code == 0
+    assert "synthetic_user" not in (all_text(out, cache) + captured.out).lower()
+
+
+def test_cache_entries_expire_after_30_days(tmp_path):
+    import datetime as dt
+    from starautopsy.github import UserCache
+    cache = UserCache(tmp_path)
+    cache.put("zzfixturelogin001", {"followers": 1})
+    cache.put("zzfixturelogin002", {"followers": 2})
+    today = dt.date.today()
+    cache.data[cache.key("zzfixturelogin001")]["fetched"] = (today - dt.timedelta(days=30)).isoformat()
+    cache.data[cache.key("zzfixturelogin002")]["fetched"] = (today - dt.timedelta(days=31)).isoformat()
+    cache.save()
+    again = UserCache(tmp_path)  # read back from disk
+    assert again.get("zzfixturelogin001")["followers"] == 1
+    assert again.get("zzfixturelogin002") is None
+
+
 def test_no_token_note(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(cli, "get_token", lambda: None)
     session = FakeSession()
@@ -156,6 +192,39 @@ def test_gharchive_source_from_saved_hour(tmp_path, capsys, fake_token):
     # the raw public hour file is the only thing in the cache that may hold logins
     derived = all_text(out) + (cache / "users.json").read_text(encoding="utf-8") + stdout
     assert "zzfixture" not in derived.lower()
+
+
+def test_repo_last_record_shown_apart_from_archive_date(tmp_path, capsys, fake_token):
+    code, out, _ = run(tmp_path, FakeSession(), "--sample", "40")
+    stdout = capsys.readouterr().out
+    assert code == 0
+    html = (out / "octo-fixture-widget.html").read_text(encoding="utf-8")
+    txt = (out / "octo-fixture-widget.txt").read_text(encoding="utf-8")
+    for text in (stdout, html, txt):
+        assert "Data as of: 2026-11-23 13:36:41 UTC (newest star event in the whole archive)" in text
+        assert "Last archive record for this repository: 2026-10-05 12:00:00 UTC" in text
+        assert "renamed" in text  # rename limitation note
+        assert "scaled to archive-wide daily volume" in text
+
+
+def test_archive_volume_failure_falls_back_with_note(tmp_path, capsys, fake_token):
+    code, _, _ = run(tmp_path, FakeSession(archive_fails=True), "--sample", "40")
+    stdout = capsys.readouterr().out
+    assert code == 0
+    assert "Archive-wide daily volume was unavailable" in stdout
+    assert "raw daily counts" in stdout
+
+
+def test_gharchive_repo_last_record(tmp_path, capsys, fake_token):
+    cache = tmp_path / "cache"
+    (cache / "gharchive").mkdir(parents=True)
+    shutil.copy(FIX / "gharchive" / "2026-11-20-10.json.gz", cache / "gharchive")
+    code, _, _ = run(tmp_path, FakeSession(), "--source", "gharchive", "--since", "2026-11-20T10",
+                     "--until", "2026-11-20T10", "--sample", "40")
+    stdout = capsys.readouterr().out
+    assert code == 0
+    assert "Data as of: 2026-11-20 10:40:00 UTC" in stdout  # another repository's event
+    assert "Last archive record for this repository: 2026-11-20 10:30:00 UTC" in stdout
 
 
 def test_gharchive_missing_hour_is_reported(tmp_path, capsys, fake_token):

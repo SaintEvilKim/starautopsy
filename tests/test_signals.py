@@ -29,6 +29,26 @@ def test_burst_negative_steady_growth():
     assert S.burst(quiet_days(per_day=5)).flagged is False
 
 
+def test_burst_ignores_archive_collection_swings():
+    # The archive collects 20 times more events for a week; the repository's share stays the same.
+    archive = {d: 1000 for d in quiet_days(90)}
+    start = dt.date(2026, 1, 1)
+    for i in range(60, 67):
+        archive[(start + dt.timedelta(days=i)).isoformat()] = 20000
+    daily = {d: a // 250 for d, a in archive.items()}  # 4 a day, 80 a day in the busy week
+    assert S.burst(daily).flagged is True  # raw counts would raise it
+    s = S.burst(daily, archive)
+    assert s.flagged is False and "scaled to archive-wide daily volume" in s.detail
+
+
+def test_burst_found_when_archive_volume_is_steady():
+    archive = {d: 1000 for d in quiet_days(90)}
+    daily = quiet_days(90, per_day=4)
+    daily["2026-03-05"] = 200
+    s = S.burst(daily, archive)
+    assert s.flagged is True and "2026-03-05" in s.detail
+
+
 def test_burst_not_computed_when_tiny():
     assert S.burst({"2026-01-01": 3}).flagged is None
 

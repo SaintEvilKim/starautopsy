@@ -34,12 +34,14 @@ class FakeResponse:
 class FakeSession:
     """Answers ClickHouse and GitHub calls from saved fixtures."""
 
-    def __init__(self, ch_mode="ok", remaining=5000, limit_after=None, empty_repo=False):
+    def __init__(self, ch_mode="ok", remaining=5000, limit_after=None, empty_repo=False, archive_fails=False, fix=FIX):
+        self.fix = Path(fix)
         self.ch_mode = ch_mode
+        self.archive_fails = archive_fails  # only the archive-wide volume query errors
         self.remaining = remaining
         self.limit_after = limit_after  # user lookups allowed before a 403 limit response
         self.empty_repo = empty_repo
-        self.users = json.loads((FIX / "users.json").read_text(encoding="utf-8"))
+        self.users = json.loads((self.fix / "users.json").read_text(encoding="utf-8"))
         self.user_calls = 0
         self.auth_headers = []
         self.headers = {}
@@ -54,13 +56,20 @@ class FakeSession:
                                 {"X-ClickHouse-Exception-Code": "159"})
         sql = data.decode()
         if "INTERVAL 120 DAY" in sql:
-            return FakeResponse(text=(FIX / "ch_asof.tsv").read_text(encoding="utf-8"))
+            return FakeResponse(text=(self.fix / "ch_asof.tsv").read_text(encoding="utf-8"))
+        if "{start:Date}" in sql:
+            if self.archive_fails:
+                return FakeResponse(500, "Code: 241. DB::Exception: Memory limit exceeded",
+                                    {"X-ClickHouse-Exception-Code": "241"})
+            return FakeResponse(text=(self.fix / "ch_archive_daily.tsv").read_text(encoding="utf-8"))
         if self.empty_repo:
             return FakeResponse(text="")
+        if "max(created_at)" in sql:
+            return FakeResponse(text=(self.fix / "ch_repo_last.tsv").read_text(encoding="utf-8"))
         if "row_number" in sql:
-            return FakeResponse(text=(FIX / "ch_sample.tsv").read_text(encoding="utf-8"))
+            return FakeResponse(text=(self.fix / "ch_sample.tsv").read_text(encoding="utf-8"))
         if "GROUP BY d" in sql:
-            return FakeResponse(text=(FIX / "ch_daily.tsv").read_text(encoding="utf-8"))
+            return FakeResponse(text=(self.fix / "ch_daily.tsv").read_text(encoding="utf-8"))
         raise AssertionError("unexpected query")
 
     def get(self, url, headers=None, timeout=None, stream=False):
@@ -75,7 +84,7 @@ class FakeSession:
             if self.empty_repo:
                 return FakeResponse(data={"full_name": "owner-fixture/empty", "stargazers_count": 0,
                                           "forks_count": 0, "open_issues_count": 0, "subscribers_count": 0})
-            return FakeResponse(text=(FIX / "repo.json").read_text(encoding="utf-8"))
+            return FakeResponse(text=(self.fix / "repo.json").read_text(encoding="utf-8"))
         if path.startswith("/users/"):
             if self.limit_after is not None and self.user_calls >= self.limit_after:
                 return FakeResponse(403, "rate limit", {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1765720800"})
