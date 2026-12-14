@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "starautopsy"
-version = "0.1.0"
+version = "0.1.1"
 description = "Look for unusual patterns in a GitHub repository's stars. Signals, not verdicts."
 readme = "README.md"
 license = "MIT"
