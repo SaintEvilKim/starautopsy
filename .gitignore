@@ -1,0 +1,8 @@
+tmp/
+.venv/
+__pycache__/
+*.egg-info/
+build/
+dist/
+starautopsy-report/
+.pytest_cache/
