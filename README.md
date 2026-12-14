@@ -16,7 +16,11 @@ The result is a set of measurements. A raised signal has ordinary explanations t
 
 ## Install
 
-StarAutopsy is installed from source for now. A PyPI package is planned (coming soon).
+```
+pip install starautopsy
+```
+
+To install from source instead:
 
 ```
 git clone https://github.com/SaintEvilKim/starautopsy

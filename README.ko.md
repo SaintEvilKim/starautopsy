@@ -16,7 +16,11 @@ StarAutopsy는 GitHub 저장소가 받은 별의 공개 기록을 살펴보고, 
 
 ## 설치
 
-지금은 소스에서 설치합니다. PyPI 패키지는 준비 중입니다.
+```
+pip install starautopsy
+```
+
+소스에서 설치하려면 다음과 같이 합니다.
 
 ```
 git clone https://github.com/SaintEvilKim/starautopsy
