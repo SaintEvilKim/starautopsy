@@ -50,7 +50,7 @@ def test_clickhouse_end_to_end(tmp_path, capsys, fake_token):
         assert "Data as of: 2026-11-23 13:36:41 UTC" in text  # archive as-of time
         assert "Stars: 130 in archive vs 120 on GitHub now" in text  # archive count vs stars
         assert "Sample: 40 accounts checked (drawn 40" in text  # sample size
-        assert "Suspicious signals: 5 of 5" in text or "5 of 5 computed signals raised" in text
+        assert "Signals raised: 5 of 5" in text or "5 of 5 computed signals raised" in text
         assert "not a verdict" in text
     assert (out / "octo-fixture-widget.png").read_bytes()[:8] == b"\x89PNG\r\n\x1a\n"
     assert session.auth_headers and all(h == f"Bearer {FAKE_TOKEN}" for h in session.auth_headers)
@@ -95,7 +95,7 @@ def test_no_star_records(tmp_path, capsys, fake_token):
     assert code == 0
     assert "No star records found" in stdout
     assert "Stars: 0 in archive vs 0 on GitHub now" in stdout
-    assert "Suspicious signals: 0 of 0 computed" in stdout
+    assert "Signals raised: 0 of 0 computed" in stdout
     assert len(list(out.iterdir())) == 3
 
 

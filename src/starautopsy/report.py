@@ -76,7 +76,7 @@ def _mark(s: Signal) -> str:
 
 def render_text(r: Result) -> str:
     out = [f"StarAutopsy: {r.repo}", *header_lines(r), ""]
-    out.append(f"Suspicious signals: {r.flagged} of {r.computed} computed (5 checked)")
+    out.append(f"Signals raised: {r.flagged} of {r.computed} computed (5 checked)")
     for s in r.signals:
         out.append(f"  {_mark(s)} {s.title}: {s.value}" + (f" ({s.detail})" if s.detail else ""))
     out.append("")
